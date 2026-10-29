@@ -682,84 +682,6 @@
         for (const slot of SOCKET_SLOTS) connectSocket(slot);
     }
 
-    // ─── Resend OTP ──────────────────────────────────────────────────────
-    // The site renders its own resend control beside the OTP inputs — a button
-    // in some steps, a link in others — and the phone step and the email step
-    // each have one, so the email block wins when both are on screen.
-    const RESEND_TEXT = /re-?send|send\s+again/i;
-    const RESEND_MAX_LEN = 60;
-    const RESEND_COUNTDOWN = /\d+\s*(s|sec|second|m|min|minute)/i;
-
-    function resendCandidates() {
-        const matches = [];
-        for (const el of document.querySelectorAll('button, a, [role="button"], span, div, p, li')) {
-            if (el.closest('#ivac-auto-panel')) continue;
-            const text = (el.textContent || '').trim();
-            if (!text || text.length > RESEND_MAX_LEN || !RESEND_TEXT.test(text)) continue;
-            if (!isVisible(el)) continue;
-            matches.push(el);
-        }
-        // A wrapper carries the same text as the control inside it; keep the
-        // innermost match, then climb to whatever is actually clickable.
-        const innermost = matches.filter(el => !matches.some(other => other !== el && el.contains(other)));
-        const seen = new Set();
-        return innermost.map(el => el.closest('button, a, [role="button"]') || el)
-            .filter(el => !seen.has(el) && seen.add(el));
-    }
-
-    // emailOTP-* / phoneOTP-* inputs mark which block a control belongs to.
-    function resendScope(el) {
-        let node = el;
-        for (let i = 0; i < 6 && node; i++, node = node.parentElement) {
-            if (node.querySelector('[id^="emailOTP-"]')) return 'email';
-            if (node.querySelector('[id^="phoneOTP-"]')) return 'phone';
-        }
-        return '';
-    }
-
-    function isResendDisabled(el) {
-        if (el.disabled || el.getAttribute('aria-disabled') === 'true') return true;
-        const style = getComputedStyle(el);
-        if (style.pointerEvents === 'none' || Number(style.opacity) < 0.5) return true;
-        // "Resend in 59s" — still counting down, so clicking does nothing.
-        return RESEND_COUNTDOWN.test(el.textContent || '');
-    }
-
-    // `want` is 'email' or 'phone'; falls back to the only control on screen.
-    function findResendControl(want) {
-        const candidates = resendCandidates();
-        if (!candidates.length) return null;
-        const scored = candidates.map(el => {
-            const scope = resendScope(el);
-            const text = (el.textContent || '').trim();
-            let score = 0;
-            if (scope === want) score += 4;
-            else if (scope) score -= 2;
-            if (new RegExp(want, 'i').test(text)) score += 3;
-            if (!isResendDisabled(el)) score += 1;
-            return { el, scope, text, score };
-        });
-        scored.sort((a, b) => b.score - a.score);
-        return scored[0];
-    }
-
-    function resendOtp(want = 'email') {
-        const found = findResendControl(want);
-        if (!found) {
-            log(`❌ No resend control found on this page`, false);
-            return false;
-        }
-        const label = found.text.replace(/\s+/g, ' ');
-        if (isResendDisabled(found.el)) {
-            log(`⏳ Resend not ready yet — "${label}"`, false);
-            return false;
-        }
-        found.el.click();
-        const where = found.scope || 'unknown';
-        log(`🔄 Clicked resend (${where}): "${label}"`);
-        return true;
-    }
-
     // ─── Test SMS (sms.net.bd) ───────────────────────────────────────────
     // Port of visa-panel-node/sms.js. Sends a spelled-out test OTP to the
     // panel phone so the whole SMS -> OTP server -> socket -> auto-fill chain
@@ -1162,12 +1084,6 @@
                     <button class="ivac-btn ivac-btn-blue ivac-btn-sm" id="ivac-fill-otp">Fill OTP</button>
                     <button class="ivac-btn ivac-btn-red ivac-btn-sm" id="ivac-clear-otp">Clear</button>
                 </div>
-                <div class="ivac-row" style="margin-bottom:0;">
-                    <button class="ivac-btn ivac-btn-blue ivac-btn-sm" id="ivac-resend-phone"
-                        style="flex:1;" title="Click the site's Resend control in the phone OTP block">🔄 SMS</button>
-                    <button class="ivac-btn ivac-btn-blue ivac-btn-sm" id="ivac-resend-email"
-                        style="flex:1;" title="Click the site's Resend control in the email OTP block">🔄 Email</button>
-                </div>
             </div>
             <div class="ivac-section">
                 <div class="ivac-lbl" style="display:flex;justify-content:space-between;">
@@ -1261,8 +1177,6 @@
             else log('❌ OTP fields not found on page', false);
         };
 
-        document.getElementById('ivac-resend-phone').onclick = () => resendOtp('phone');
-        document.getElementById('ivac-resend-email').onclick = () => resendOtp('email');
         document.getElementById('ivac-fill-login').onclick = () => fillLoginForm();
 
         const smsKeyInput = document.getElementById('ivac-sms-key');
