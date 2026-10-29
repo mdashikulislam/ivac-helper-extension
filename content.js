@@ -668,14 +668,24 @@
         // against the panel email here.
         // `email_otp_resend` is the dashboard's retry button on an email whose
         // address has no phone mapping, so it arrives the same way.
-        const onEmail = async (mail) => {
-            const email = panelEmail().toLowerCase();
-            if (!mail?.otp || !email) return;
-            if (String(mail.to || '').trim().toLowerCase() !== email) return;
+        // Every branch says what it saw: without this, a code that never
+        // arrives and one that arrives for the wrong address look identical.
+        const onEmail = async (mail, kind) => {
+            const to = String(mail?.to || '').trim();
+            const panel = panelEmail();
+            if (!mail?.otp) return log(`📨 ${tag} ${kind} for ${to || '?'} — no OTP in it`);
+            if (!panel) return log(`📨 ${tag} ${kind} ${to} has ${mail.otp}, but the panel Email box is empty`, false);
+            if (to.toLowerCase() !== panel.toLowerCase()) {
+                return log(`📨 ${tag} ${kind} for ${to} ignored — panel email is ${panel}`, false);
+            }
             await acceptOtp(tag, mail.otp, 'email');
         };
-        socket.on('new_email', onEmail);
-        socket.on('email_otp_resend', onEmail);
+        // `email_otp` carries live mail and resends alike; `new_email` reaches
+        // signed-in dashboards only, and `email_otp_resend` is the older
+        // resend-only name, both kept so an older server still works.
+        socket.on('email_otp', (m) => onEmail(m, 'email'));
+        socket.on('new_email', (m) => onEmail(m, 'email'));
+        socket.on('email_otp_resend', (m) => onEmail(m, 'resend'));
     }
 
     function connectAllSockets() {
