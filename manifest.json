@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "IVAC Helper",
+  "version": "12.0",
+  "description": "OTP auto-fill and visa form PDF field extraction for the IVAC appointment site.",
+  "content_scripts": [
+    {
+      "matches": ["https://appointment.ivacbd.com/*"],
+      "js": [
+        "vendor/socket.io.min.js",
+        "vendor/pdf.min.js",
+        "vendor/pdf.worker.min.js",
+        "content.js"
+      ],
+      "run_at": "document_end",
+      "all_frames": false
+    }
+  ]
+}
