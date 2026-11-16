@@ -992,6 +992,53 @@
             .ivac-body { padding: 12px; display: block; }
             .ivac-body.collapsed { display: none; }
             .ivac-section { margin-bottom: 10px; }
+
+            .ivac-tabs {
+                display: flex; gap: 4px; padding: 4px; margin-bottom: 12px;
+                background: rgba(0,0,0,0.25); border-radius: 10px;
+            }
+            .ivac-tab {
+                flex: 1; padding: 5px 8px; border: none; border-radius: 7px; cursor: pointer;
+                background: transparent; color: rgba(255,255,255,0.6);
+                font: inherit; font-size: 12px; font-weight: 600; transition: all 0.15s;
+            }
+            .ivac-tab:hover { color: #fff; }
+            .ivac-tab.active { background: linear-gradient(90deg, #e94560, #c23616); color: #fff; }
+            .ivac-tab:focus-visible { outline: 2px solid #ff8a5c; outline-offset: 1px; }
+            .ivac-pane[hidden] { display: none; }
+
+            /* Placeholder invoice — static sample content until the real one is wired up. */
+            .ivac-invoice {
+                background: #fff; color: #1a1a2e; border-radius: 10px; padding: 14px;
+                font-size: 11px; line-height: 1.45;
+            }
+            .ivac-inv-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+            .ivac-inv-title { font-size: 18px; font-weight: 800; letter-spacing: 1px; color: #e94560; }
+            .ivac-inv-meta { text-align: right; color: #555; }
+            .ivac-inv-meta b { color: #1a1a2e; }
+            .ivac-inv-parties { display: flex; gap: 10px; margin: 12px 0; }
+            .ivac-inv-parties > div { flex: 1; min-width: 0; }
+            .ivac-inv-cap {
+                font-size: 9px; text-transform: uppercase; letter-spacing: 1px;
+                color: #999; font-weight: 700; margin-bottom: 2px;
+            }
+            .ivac-invoice table { width: 100%; border-collapse: collapse; margin: 0; }
+            .ivac-invoice th, .ivac-invoice td {
+                padding: 5px 4px; text-align: left; border: none;
+                border-bottom: 1px solid #e6e6ee; font-size: 11px; color: #1a1a2e; background: none;
+            }
+            .ivac-invoice th {
+                font-size: 9px; text-transform: uppercase; letter-spacing: 1px;
+                color: #999; border-bottom: 2px solid #1a1a2e;
+            }
+            .ivac-invoice .ivac-num { text-align: right; white-space: nowrap; }
+            .ivac-inv-totals { margin-top: 8px; margin-left: auto; width: 60%; }
+            .ivac-inv-totals > div { display: flex; justify-content: space-between; padding: 2px 4px; }
+            .ivac-inv-totals .ivac-inv-grand {
+                margin-top: 4px; padding-top: 6px; border-top: 2px solid #1a1a2e;
+                font-size: 13px; font-weight: 800;
+            }
+            .ivac-inv-foot { margin-top: 12px; text-align: center; color: #999; font-size: 10px; }
             .ivac-lbl {
                 font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
                 color: #e94560; margin-bottom: 5px; font-weight: 600;
@@ -1051,6 +1098,14 @@
         </div>
 
         <div class="ivac-body" id="ivac-body">
+            <div class="ivac-tabs" role="tablist">
+                <button type="button" class="ivac-tab active" role="tab" aria-selected="true"
+                    aria-controls="ivac-pane-registration" data-tab="registration">Registration</button>
+                <button type="button" class="ivac-tab" role="tab" aria-selected="false"
+                    aria-controls="ivac-pane-invoice" data-tab="invoice">Invoice</button>
+            </div>
+
+            <div class="ivac-pane" id="ivac-pane-registration" role="tabpanel">
             <div class="ivac-section">
                 <div class="ivac-row">
                     <div style="flex:1;">
@@ -1146,6 +1201,46 @@
             <div class="ivac-section" style="margin-bottom:0;">
                 <div id="ivac-log-box"></div>
             </div>
+            </div>
+
+            <div class="ivac-pane" id="ivac-pane-invoice" role="tabpanel" hidden>
+                <div class="ivac-invoice">
+                    <div class="ivac-inv-head">
+                        <div class="ivac-inv-title">INVOICE</div>
+                        <div class="ivac-inv-meta">
+                            <div><b>No.</b> INV-0000</div>
+                            <div><b>Date</b> DD-MMM-YYYY</div>
+                        </div>
+                    </div>
+                    <div class="ivac-inv-parties">
+                        <div>
+                            <div class="ivac-inv-cap">From</div>
+                            <div><b>Your Company</b></div>
+                            <div>Address line</div>
+                        </div>
+                        <div>
+                            <div class="ivac-inv-cap">Bill to</div>
+                            <div><b>Customer Name</b></div>
+                            <div>01XXXXXXXXX</div>
+                        </div>
+                    </div>
+                    <table>
+                        <thead>
+                            <tr><th>Description</th><th class="ivac-num">Qty</th><th class="ivac-num">Amount</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td>Sample item one</td><td class="ivac-num">1</td><td class="ivac-num">0.00</td></tr>
+                            <tr><td>Sample item two</td><td class="ivac-num">1</td><td class="ivac-num">0.00</td></tr>
+                        </tbody>
+                    </table>
+                    <div class="ivac-inv-totals">
+                        <div><span>Subtotal</span><span>0.00</span></div>
+                        <div><span>Fee</span><span>0.00</span></div>
+                        <div class="ivac-inv-grand"><span>Total</span><span>BDT 0.00</span></div>
+                    </div>
+                    <div class="ivac-inv-foot">Sample invoice — placeholder data</div>
+                </div>
+            </div>
         </div>
         `;
 
@@ -1175,6 +1270,24 @@
             e.stopPropagation();
             setPanelOpen(false);
         };
+
+        const tabs = [...panel.querySelectorAll('.ivac-tab')];
+        function showTab(name) {
+            if (!tabs.some((tab) => tab.dataset.tab === name)) name = 'registration';
+            for (const tab of tabs) {
+                const active = tab.dataset.tab === name;
+                tab.classList.toggle('active', active);
+                tab.setAttribute('aria-selected', String(active));
+                document.getElementById(`ivac-pane-${tab.dataset.tab}`).hidden = !active;
+            }
+        }
+        for (const tab of tabs) {
+            tab.onclick = () => {
+                showTab(tab.dataset.tab);
+                saveData('activeTab', tab.dataset.tab);
+            };
+        }
+        showTab(await loadData('activeTab'));
 
         document.getElementById('ivac-fill-otp').onclick = () => {
             const otp = normalizeOtp(document.getElementById('ivac-otp-display').value);
