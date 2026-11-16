@@ -1275,6 +1275,11 @@
                 return;
             }
 
+            // Start from empty so a field this PDF lacks can't keep the previous PDF's value.
+            for (const field of PDF_FIELDS) {
+                document.getElementById(field.id).value = '';
+            }
+
             pdfStatus.textContent = `Reading ${file.name}...`;
             log(`📄 Reading ${file.name}...`);
             try {
