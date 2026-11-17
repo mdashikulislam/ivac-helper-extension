@@ -943,6 +943,132 @@
         saveData('panelOpen', open ? '1' : '0');
     }
 
+    // ---- Invoice tab: download an invoice PDF by txrId ----
+    // The API wants the login token plus a fresh Turnstile token (sent as x-token). Turnstile
+    // lives on the page's own `window`, so a small bridge script is injected into the page.
+
+    function getAuthToken() {
+        try {
+            return JSON.parse(localStorage.getItem('auth-storage'))?.state?.token || null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function postToBridge(type, extra) {
+        window.postMessage({ source: 'IVAC_CONTENT', type, ...extra }, '*');
+    }
+
+    function setInvoiceStatus(text, level = 'info') {
+        const el = document.getElementById('ivac-inv-status');
+        if (!el) return;
+        el.textContent = text;
+        el.dataset.level = level;
+    }
+
+    let invoiceBridgeReady = false;
+    function injectTurnstileBridge() {
+        if (invoiceBridgeReady) return;
+        invoiceBridgeReady = true;
+
+        // Registered once: the panel can be rebuilt, so elements are looked up per message.
+        window.addEventListener('message', (event) => {
+            if (event.source !== window) return;
+            const data = event.data || {};
+            if (data.source !== 'IVAC_TURNSTILE_BRIDGE') return;
+            if (data.type === 'token') {
+                const tokenInput = document.getElementById('ivac-inv-token');
+                if (tokenInput) tokenInput.value = data.token || '';
+            }
+            if (data.type === 'status') setInvoiceStatus(data.text || '', data.level);
+        });
+
+        const script = document.createElement('script');
+        script.src = extUrl('turnstile-bridge.js');
+        script.async = false;
+        script.onerror = () => setInvoiceStatus('Failed to load the Turnstile bridge script.', 'error');
+        (document.head || document.documentElement).appendChild(script);
+    }
+
+    function fetchInvoice(txrId, token, xToken) {
+        return new Promise((resolve) => {
+            try {
+                chrome.runtime.sendMessage({ type: 'IVAC_FETCH_INVOICE', txrId, token, xToken }, (res) => {
+                    if (chrome.runtime.lastError) {
+                        resolve({ ok: false, status: 0, error: `Extension error: ${chrome.runtime.lastError.message}` });
+                    } else {
+                        resolve(res || { ok: false, status: 0, error: 'No response from the extension' });
+                    }
+                });
+            } catch (e) {
+                resolve({ ok: false, status: 0, error: `Extension error: ${e.message}. Reload the page.` });
+            }
+        });
+    }
+
+    function setupInvoiceTab() {
+        injectTurnstileBridge();
+
+        const txrInput = document.getElementById('ivac-inv-txrid');
+        const tokenInput = document.getElementById('ivac-inv-token');
+        const loadBtn = document.getElementById('ivac-inv-load-captcha');
+        const reloadBtn = document.getElementById('ivac-inv-reload-captcha');
+        const submitBtn = document.getElementById('ivac-inv-submit');
+
+        loadBtn.onclick = () => {
+            // Renders the widget the first time, resets it after that.
+            postToBridge('RESET_TURNSTILE');
+            loadBtn.textContent = 'Reset Captcha ↻';
+        };
+
+        reloadBtn.onclick = () => {
+            tokenInput.value = '';
+            postToBridge('RELOAD_TURNSTILE_API');
+            loadBtn.textContent = 'Reset Captcha ↻';
+        };
+
+        const fail = (text) => {
+            setInvoiceStatus(text, 'error');
+            log(`❌ Invoice: ${text}`, false);
+        };
+
+        submitBtn.onclick = async () => {
+            const txrId = txrInput.value.trim();
+            const token = getAuthToken();
+            const xToken = tokenInput.value.trim();
+
+            if (!txrId) return fail('Please enter a txrId.');
+            if (!token) return fail('Login token not found. Log in on this site first.');
+            if (!xToken) return fail('x-token missing. Load and solve the captcha first.');
+
+            const controls = [txrInput, loadBtn, reloadBtn, submitBtn];
+            for (const el of controls) el.disabled = true;
+            setInvoiceStatus(`Fetching invoice ${txrId}...`, 'info');
+            log(`🧾 Fetching invoice ${txrId}...`);
+
+            const res = await fetchInvoice(txrId, token, xToken);
+            for (const el of controls) el.disabled = false;
+
+            // A Turnstile token is single-use, so whatever happened, this one is spent.
+            postToBridge('RESET_TURNSTILE', { quiet: true });
+
+            if (!res.ok) {
+                const err = String(res.error || 'unknown error').slice(0, 180);
+                return fail(`Failed${res.status ? ` (HTTP ${res.status})` : ''}: ${err}`);
+            }
+
+            const a = document.createElement('a');
+            a.href = res.dataUrl;
+            a.download = res.filename || `Invoice-${txrId}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+
+            setInvoiceStatus(`Downloaded ${a.download}. Solve the captcha again for another.`, 'ok');
+            log(`✅ Invoice downloaded: ${a.download}`);
+        };
+    }
+
     async function buildPanel() {
         document.getElementById('ivac-auto-panel')?.remove();
         document.getElementById('ivac-fab')?.remove();
@@ -1007,38 +1133,21 @@
             .ivac-tab:focus-visible { outline: 2px solid #ff8a5c; outline-offset: 1px; }
             .ivac-pane[hidden] { display: none; }
 
-            /* Placeholder invoice — static sample content until the real one is wired up. */
-            .ivac-invoice {
-                background: #fff; color: #1a1a2e; border-radius: 10px; padding: 14px;
-                font-size: 11px; line-height: 1.45;
+            .ivac-inv-status {
+                font-size: 11px; line-height: 1.4; min-height: 30px; padding: 6px 8px; margin-bottom: 10px;
+                border-radius: 8px; background: rgba(0,0,0,0.3); word-break: break-word;
+                border: 1px solid rgba(255,255,255,0.06); color: rgba(255,255,255,0.7);
             }
-            .ivac-inv-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-            .ivac-inv-title { font-size: 18px; font-weight: 800; letter-spacing: 1px; color: #e94560; }
-            .ivac-inv-meta { text-align: right; color: #555; }
-            .ivac-inv-meta b { color: #1a1a2e; }
-            .ivac-inv-parties { display: flex; gap: 10px; margin: 12px 0; }
-            .ivac-inv-parties > div { flex: 1; min-width: 0; }
-            .ivac-inv-cap {
-                font-size: 9px; text-transform: uppercase; letter-spacing: 1px;
-                color: #999; font-weight: 700; margin-bottom: 2px;
+            .ivac-inv-status[data-level="ok"] { color: #a8ff9b; }
+            .ivac-inv-status[data-level="warn"] { color: #ffd479; }
+            .ivac-inv-status[data-level="error"] { color: #ff7979; }
+            .ivac-inv-status[data-level="info"] { color: #8fc7ff; }
+            #ivac-turnstile-wrap { display: none; margin-bottom: 8px; min-height: 65px; overflow: hidden; }
+            #ivac-inv-token {
+                height: 54px; resize: vertical; font-size: 10px; font-family: 'Courier New', monospace;
+                color: #c7b3ff; display: block;
             }
-            .ivac-invoice table { width: 100%; border-collapse: collapse; margin: 0; }
-            .ivac-invoice th, .ivac-invoice td {
-                padding: 5px 4px; text-align: left; border: none;
-                border-bottom: 1px solid #e6e6ee; font-size: 11px; color: #1a1a2e; background: none;
-            }
-            .ivac-invoice th {
-                font-size: 9px; text-transform: uppercase; letter-spacing: 1px;
-                color: #999; border-bottom: 2px solid #1a1a2e;
-            }
-            .ivac-invoice .ivac-num { text-align: right; white-space: nowrap; }
-            .ivac-inv-totals { margin-top: 8px; margin-left: auto; width: 60%; }
-            .ivac-inv-totals > div { display: flex; justify-content: space-between; padding: 2px 4px; }
-            .ivac-inv-totals .ivac-inv-grand {
-                margin-top: 4px; padding-top: 6px; border-top: 2px solid #1a1a2e;
-                font-size: 13px; font-weight: 800;
-            }
-            .ivac-inv-foot { margin-top: 12px; text-align: center; color: #999; font-size: 10px; }
+            .ivac-btn:disabled, .ivac-input:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
             .ivac-lbl {
                 font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
                 color: #e94560; margin-bottom: 5px; font-weight: 600;
@@ -1204,42 +1313,25 @@
             </div>
 
             <div class="ivac-pane" id="ivac-pane-invoice" role="tabpanel" hidden>
-                <div class="ivac-invoice">
-                    <div class="ivac-inv-head">
-                        <div class="ivac-inv-title">INVOICE</div>
-                        <div class="ivac-inv-meta">
-                            <div><b>No.</b> INV-0000</div>
-                            <div><b>Date</b> DD-MMM-YYYY</div>
-                        </div>
-                    </div>
-                    <div class="ivac-inv-parties">
-                        <div>
-                            <div class="ivac-inv-cap">From</div>
-                            <div><b>Your Company</b></div>
-                            <div>Address line</div>
-                        </div>
-                        <div>
-                            <div class="ivac-inv-cap">Bill to</div>
-                            <div><b>Customer Name</b></div>
-                            <div>01XXXXXXXXX</div>
-                        </div>
-                    </div>
-                    <table>
-                        <thead>
-                            <tr><th>Description</th><th class="ivac-num">Qty</th><th class="ivac-num">Amount</th></tr>
-                        </thead>
-                        <tbody>
-                            <tr><td>Sample item one</td><td class="ivac-num">1</td><td class="ivac-num">0.00</td></tr>
-                            <tr><td>Sample item two</td><td class="ivac-num">1</td><td class="ivac-num">0.00</td></tr>
-                        </tbody>
-                    </table>
-                    <div class="ivac-inv-totals">
-                        <div><span>Subtotal</span><span>0.00</span></div>
-                        <div><span>Fee</span><span>0.00</span></div>
-                        <div class="ivac-inv-grand"><span>Total</span><span>BDT 0.00</span></div>
-                    </div>
-                    <div class="ivac-inv-foot">Sample invoice — placeholder data</div>
+                <div class="ivac-inv-status" id="ivac-inv-status" data-level="info">Enter a txrId, load and solve the captcha, then download.</div>
+                <div class="ivac-section">
+                    <div class="ivac-lbl">🧾 txrId</div>
+                    <input type="text" class="ivac-input" id="ivac-inv-txrid" placeholder="Paste txrId here" autocomplete="off">
                 </div>
+                <div class="ivac-section">
+                    <div class="ivac-lbl">🛡 Captcha</div>
+                    <div class="ivac-row">
+                        <button class="ivac-btn ivac-btn-blue" id="ivac-inv-load-captcha" style="flex:1;">Load Captcha</button>
+                        <button class="ivac-btn ivac-btn-red" id="ivac-inv-reload-captcha" style="flex:1;">Reload API</button>
+                    </div>
+                    <div id="ivac-turnstile-wrap"><div id="ivac-turnstile-box"></div></div>
+                </div>
+                <div class="ivac-section">
+                    <div class="ivac-lbl">🔐 x-token</div>
+                    <textarea class="ivac-input" id="ivac-inv-token" readonly
+                        placeholder="Fills in when the captcha is solved; sent as x-token"></textarea>
+                </div>
+                <button class="ivac-btn ivac-btn-green" id="ivac-inv-submit" style="width:100%;padding:7px 10px;">⬇ Download Invoice</button>
             </div>
         </div>
         `;
@@ -1288,6 +1380,8 @@
             };
         }
         showTab(await loadData('activeTab'));
+
+        setupInvoiceTab();
 
         document.getElementById('ivac-fill-otp').onclick = () => {
             const otp = normalizeOtp(document.getElementById('ivac-otp-display').value);

@@ -18,7 +18,9 @@ After editing `content.js`, press the reload icon on the extension card, then re
 | File | Purpose |
 |---|---|
 | `manifest.json` | MV3 manifest; declares the content script and its load order |
-| `content.js` | The panel, OTP handling, and PDF extraction |
+| `content.js` | The panel (Registration and Invoice tabs), OTP handling, PDF extraction |
+| `background.js` | Service worker; fetches the invoice PDF from `api.ivacbd.com` |
+| `turnstile-bridge.js` | Injected into the page to render the Turnstile captcha for the Invoice tab |
 | `vendor/socket.io.min.js` | Socket.IO 4.7.2 client |
 | `vendor/pdf.min.js` | pdf.js 3.11.174 |
 | `vendor/pdf.worker.min.js` | pdf.js worker, loaded on the main thread |
@@ -39,5 +41,12 @@ origin's IndexedDB, so they persist across reloads but are cleared if you clear 
 
 ## Permissions
 
-No `permissions` block. The content script only needs its `matches` pattern, so Chrome
-shows no permission warning on install.
+`host_permissions` for `https://api.ivacbd.com/*` only, so the service worker can fetch the
+invoice PDF. `turnstile-bridge.js` is web-accessible to the appointment site so it can be
+injected into the page.
+
+## Invoice tab
+
+Enter a `txrId`, click **Load Captcha** and solve it, then **Download Invoice**. The request
+is sent with your login token from the site plus the captcha token as `x-token`. A captcha
+token works once, so solve it again for each download. You must be logged in on the site.
