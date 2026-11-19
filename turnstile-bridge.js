@@ -109,5 +109,5 @@
         if (data.type === 'RELOAD_TURNSTILE_API') reloadApi();
     });
 
-    emit('status', { level: 'info', text: 'Ready. Enter a txrId and load the captcha.' });
+    emit('status', { level: 'info', text: 'Ready. Enter a txnId and load the captcha.' });
 })();

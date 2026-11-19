@@ -5,15 +5,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     (async () => {
         try {
-            const txrId = String(message.txrId || '').trim();
+            const txnId = String(message.txnId || '').trim();
             const token = String(message.token || '').trim();
             const xToken = String(message.xToken || '').trim();
 
-            if (!txrId) throw new Error('txrId missing');
+            if (!txnId) throw new Error('txnId missing');
             if (!token) throw new Error('authorization token missing');
             if (!xToken) throw new Error('x-token/captcha token missing');
 
-            const url = `https://api.ivacbd.com/iams/api/v1/invoice/download?txrId=${encodeURIComponent(txrId)}`;
+            const url = `https://api.ivacbd.com/iams/api/v1/invoice/download?txnId=${encodeURIComponent(txnId)}`;
             const resp = await fetch(url, {
                 method: 'GET',
                 headers: {
@@ -31,7 +31,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }
 
             const dataUrl = await blobToDataUrl(await resp.blob());
-            sendResponse({ ok: true, status: resp.status, contentType, dataUrl, filename: `Invoice-${txrId}.pdf` });
+            sendResponse({ ok: true, status: resp.status, contentType, dataUrl, filename: `Invoice-${txnId}.pdf` });
         } catch (err) {
             sendResponse({ ok: false, status: 0, error: err && err.message ? err.message : String(err) });
         }

@@ -47,6 +47,6 @@ injected into the page.
 
 ## Invoice tab
 
-Enter a `txrId`, click **Load Captcha** and solve it, then **Download Invoice**. The request
+Enter a `txnId`, click **Load Captcha** and solve it, then **Download Invoice**. The request
 is sent with your login token from the site plus the captcha token as `x-token`. A captcha
 token works once, so solve it again for each download. You must be logged in on the site.

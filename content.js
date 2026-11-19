@@ -943,7 +943,7 @@
         saveData('panelOpen', open ? '1' : '0');
     }
 
-    // ---- Invoice tab: download an invoice PDF by txrId ----
+    // ---- Invoice tab: download an invoice PDF by txnId ----
     // The API wants the login token plus a fresh Turnstile token (sent as x-token). Turnstile
     // lives on the page's own `window`, so a small bridge script is injected into the page.
 
@@ -990,10 +990,10 @@
         (document.head || document.documentElement).appendChild(script);
     }
 
-    function fetchInvoice(txrId, token, xToken) {
+    function fetchInvoice(txnId, token, xToken) {
         return new Promise((resolve) => {
             try {
-                chrome.runtime.sendMessage({ type: 'IVAC_FETCH_INVOICE', txrId, token, xToken }, (res) => {
+                chrome.runtime.sendMessage({ type: 'IVAC_FETCH_INVOICE', txnId, token, xToken }, (res) => {
                     if (chrome.runtime.lastError) {
                         resolve({ ok: false, status: 0, error: `Extension error: ${chrome.runtime.lastError.message}` });
                     } else {
@@ -1009,7 +1009,7 @@
     function setupInvoiceTab() {
         injectTurnstileBridge();
 
-        const txrInput = document.getElementById('ivac-inv-txrid');
+        const txnInput = document.getElementById('ivac-inv-txnid');
         const tokenInput = document.getElementById('ivac-inv-token');
         const loadBtn = document.getElementById('ivac-inv-load-captcha');
         const reloadBtn = document.getElementById('ivac-inv-reload-captcha');
@@ -1033,20 +1033,20 @@
         };
 
         submitBtn.onclick = async () => {
-            const txrId = txrInput.value.trim();
+            const txnId = txnInput.value.trim();
             const token = getAuthToken();
             const xToken = tokenInput.value.trim();
 
-            if (!txrId) return fail('Please enter a txrId.');
+            if (!txnId) return fail('Please enter a txnId.');
             if (!token) return fail('Login token not found. Log in on this site first.');
             if (!xToken) return fail('x-token missing. Load and solve the captcha first.');
 
-            const controls = [txrInput, loadBtn, reloadBtn, submitBtn];
+            const controls = [txnInput, loadBtn, reloadBtn, submitBtn];
             for (const el of controls) el.disabled = true;
-            setInvoiceStatus(`Fetching invoice ${txrId}...`, 'info');
-            log(`🧾 Fetching invoice ${txrId}...`);
+            setInvoiceStatus(`Fetching invoice ${txnId}...`, 'info');
+            log(`🧾 Fetching invoice ${txnId}...`);
 
-            const res = await fetchInvoice(txrId, token, xToken);
+            const res = await fetchInvoice(txnId, token, xToken);
             for (const el of controls) el.disabled = false;
 
             // A Turnstile token is single-use, so whatever happened, this one is spent.
@@ -1059,7 +1059,7 @@
 
             const a = document.createElement('a');
             a.href = res.dataUrl;
-            a.download = res.filename || `Invoice-${txrId}.pdf`;
+            a.download = res.filename || `Invoice-${txnId}.pdf`;
             document.body.appendChild(a);
             a.click();
             a.remove();
@@ -1313,10 +1313,10 @@
             </div>
 
             <div class="ivac-pane" id="ivac-pane-invoice" role="tabpanel" hidden>
-                <div class="ivac-inv-status" id="ivac-inv-status" data-level="info">Enter a txrId, load and solve the captcha, then download.</div>
+                <div class="ivac-inv-status" id="ivac-inv-status" data-level="info">Enter a txnId, load and solve the captcha, then download.</div>
                 <div class="ivac-section">
-                    <div class="ivac-lbl">🧾 txrId</div>
-                    <input type="text" class="ivac-input" id="ivac-inv-txrid" placeholder="Paste txrId here" autocomplete="off">
+                    <div class="ivac-lbl">🧾 txnId</div>
+                    <input type="text" class="ivac-input" id="ivac-inv-txnid" placeholder="Paste txnId here" autocomplete="off">
                 </div>
                 <div class="ivac-section">
                     <div class="ivac-lbl">🛡 Captcha</div>
