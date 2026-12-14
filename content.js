@@ -936,9 +936,9 @@
         const panel = document.getElementById('ivac-auto-panel');
         const fab = document.getElementById('ivac-fab');
         if (!panel || !fab) return;
-        panel.style.display = open ? 'block' : 'none';
-        fab.classList.toggle('open', open);
-        fab.title = open ? 'Hide IVAC panel' : 'Show IVAC panel';
+        panel.style.display = open ? 'flex' : 'none';
+        // The button only reopens the panel; while it is open the header's ✖ closes it.
+        fab.style.display = open ? 'none' : 'flex';
         fab.setAttribute('aria-expanded', String(open));
         saveData('panelOpen', open ? '1' : '0');
     }
@@ -1091,31 +1091,39 @@
             }
             #ivac-fab:hover { filter: brightness(1.12); transform: scale(1.06); }
             #ivac-fab:active { transform: scale(0.95); }
-            #ivac-fab.open { background: linear-gradient(135deg, #0984e3, #0652DD); }
 
             #ivac-auto-panel {
-                position: fixed; top: 12px; left: 12px; z-index: 99999;
-                width: 330px; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+                position: fixed; top: 0; left: 0; z-index: 99999;
+                width: 330px; height: 100vh; display: flex; flex-direction: column; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
                 background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
-                border-radius: 16px; color: #fff;
+                color: #fff;
                 box-shadow: 0 8px 32px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.08);
-                overflow-x: hidden; overflow-y: auto; font-size: 13px;
-                max-height: calc(100vh - 110px);
+                overflow: hidden; font-size: 13px;
                 backdrop-filter: blur(10px);
             }
-            #ivac-auto-panel::-webkit-scrollbar { width: 5px; }
-            #ivac-auto-panel::-webkit-scrollbar-track { background: transparent; }
-            #ivac-auto-panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
+            /* Collapsed to just the header: shrink back instead of staying full height. */
+            #ivac-auto-panel:has(.ivac-body.collapsed) { height: auto; }
+            .ivac-body::-webkit-scrollbar { width: 5px; }
+            .ivac-body::-webkit-scrollbar-track { background: transparent; }
+            .ivac-body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
             #ivac-auto-panel * { box-sizing: border-box; }
             /* The site centres body text; don't inherit it. */
             #ivac-auto-panel { text-align: left; }
             .ivac-header {
                 background: linear-gradient(90deg, #e94560, #c23616);
                 padding: 6px 12px; display: flex; justify-content: space-between; align-items: center;
-                cursor: pointer; user-select: none;
+                cursor: pointer; user-select: none; flex-shrink: 0;
             }
             .ivac-header h3 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: 0.5px; }
-            .ivac-body { padding: 12px; display: block; }
+            .ivac-body {
+                padding: 12px; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto;
+                display: flex; flex-direction: column;
+            }
+            .ivac-tabs { flex-shrink: 0; }
+            .ivac-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+            .ivac-pane > * { flex-shrink: 0; }
+            /* The log takes whatever height the controls leave over, and scrolls inside it. */
+            .ivac-log-section { flex: 1 1 0; display: flex; flex-direction: column; min-height: 120px; }
             .ivac-body.collapsed { display: none; }
             .ivac-section { margin-bottom: 10px; }
 
@@ -1189,7 +1197,7 @@
             }
 
             #ivac-log-box {
-                max-height: 120px; overflow-y: auto; background: rgba(0,0,0,0.3);
+                flex: 1; min-height: 0; overflow-y: auto; background: rgba(0,0,0,0.3);
                 border-radius: 8px; padding: 6px 8px; font-family: 'Courier New', monospace;
                 font-size: 11px; border: 1px solid rgba(255,255,255,0.06);
             }
@@ -1212,6 +1220,8 @@
                     aria-controls="ivac-pane-registration" data-tab="registration">Registration</button>
                 <button type="button" class="ivac-tab" role="tab" aria-selected="false"
                     aria-controls="ivac-pane-invoice" data-tab="invoice">Invoice</button>
+                <button type="button" class="ivac-tab" role="tab" aria-selected="false"
+                    aria-controls="ivac-pane-settings" data-tab="settings">Settings</button>
             </div>
 
             <div class="ivac-pane" id="ivac-pane-registration" role="tabpanel">
@@ -1229,25 +1239,14 @@
                             placeholder="Password">
                     </div>
                 </div>
-                <div class="ivac-row" style="margin-top:8px;">
-                    <div style="flex:1;">
+                <div class="ivac-row" style="margin-top:8px;align-items:flex-end;">
+                    <div style="flex:1;min-width:0;">
                         <div class="ivac-lbl">📧 Email</div>
                         <input type="email" class="ivac-input" id="ivac-email-input"
                             placeholder="email@example.com">
                     </div>
-                    <div style="flex:1;">
-                        <div class="ivac-lbl">🔌 Socket URL</div>
-                        <input type="text" class="ivac-input" id="ivac-socket-url-input"
-                            placeholder="https://adniro.online/">
-                    </div>
-                </div>
-                <div class="ivac-row" style="margin-top:8px;align-items:flex-end;">
-                    <div style="flex:1;">
-                        <div class="ivac-lbl">🔌 Socket URL 2</div>
-                        <input type="text" class="ivac-input" id="ivac-socket-url-input-2"
-                            placeholder="Optional second socket">
-                    </div>
-                    <button class="ivac-btn ivac-btn-green" id="ivac-fill-login" style="flex:1;">📝 Fill</button>
+                    <button class="ivac-btn ivac-btn-green" id="ivac-fill-login">📝 Fill</button>
+                    <button class="ivac-btn ivac-btn-blue" id="ivac-sms-send" title="Send a test OTP SMS to the panel phone (API key is in Settings)">📩 Send</button>
                 </div>
             </div>
             <div class="ivac-section">
@@ -1257,18 +1256,6 @@
                         placeholder="Auto-filled from socket" style="flex:1;">
                     <button class="ivac-btn ivac-btn-blue ivac-btn-sm" id="ivac-fill-otp">Fill OTP</button>
                     <button class="ivac-btn ivac-btn-red ivac-btn-sm" id="ivac-clear-otp">Clear</button>
-                </div>
-            </div>
-            <div class="ivac-section">
-                <div class="ivac-lbl" style="display:flex;justify-content:space-between;">
-                    <span>📩 Test SMS</span>
-                    <span id="ivac-sms-balance" title="SMS balance" style="color:#a8ff9b;"></span>
-                </div>
-                <div class="ivac-row">
-                    <input type="password" class="ivac-input" id="ivac-sms-key"
-                        placeholder="sms.net.bd API key" style="flex:1;min-width:0;" autocomplete="off">
-                    <button class="ivac-btn ivac-btn-blue ivac-btn-sm" id="ivac-sms-balance-btn" title="Check balance">💰</button>
-                    <button class="ivac-btn ivac-btn-green ivac-btn-sm" id="ivac-sms-send" title="Send a test OTP SMS to the panel phone">📩 Send</button>
                 </div>
             </div>
             <div class="ivac-section">
@@ -1307,7 +1294,7 @@
                     <button class="ivac-btn ivac-btn-green ivac-btn-sm" id="ivac-fill-form" style="flex:0 0 calc(50% - 3px);min-width:0;align-self:flex-end;">📝 Fill</button>
                 </div>
             </div>
-            <div class="ivac-section" style="margin-bottom:0;">
+            <div class="ivac-section ivac-log-section" style="margin-bottom:0;">
                 <div id="ivac-log-box"></div>
             </div>
             </div>
@@ -1333,6 +1320,30 @@
                 </div>
                 <button class="ivac-btn ivac-btn-green" id="ivac-inv-submit" style="width:100%;padding:7px 10px;">⬇ Download Invoice</button>
             </div>
+
+            <div class="ivac-pane" id="ivac-pane-settings" role="tabpanel" hidden>
+                <div class="ivac-section">
+                    <div class="ivac-lbl">🔌 Socket URL</div>
+                    <input type="text" class="ivac-input" id="ivac-socket-url-input"
+                        placeholder="https://adniro.online/">
+                </div>
+                <div class="ivac-section">
+                    <div class="ivac-lbl">🔌 Socket URL 2</div>
+                    <input type="text" class="ivac-input" id="ivac-socket-url-input-2"
+                        placeholder="Optional second socket">
+                </div>
+                <div class="ivac-section">
+                    <div class="ivac-lbl" style="display:flex;justify-content:space-between;">
+                        <span>📩 Test SMS API Key</span>
+                        <span id="ivac-sms-balance" title="SMS balance" style="color:#a8ff9b;"></span>
+                    </div>
+                    <div class="ivac-row">
+                        <input type="password" class="ivac-input" id="ivac-sms-key"
+                            placeholder="sms.net.bd API key" style="flex:1;min-width:0;" autocomplete="off">
+                        <button class="ivac-btn ivac-btn-blue ivac-btn-sm" id="ivac-sms-balance-btn" title="Check balance">💰</button>
+                    </div>
+                </div>
+            </div>
         </div>
         `;
 
@@ -1343,12 +1354,13 @@
         fab.id = 'ivac-fab';
         fab.type = 'button';
         fab.textContent = 'IVAC';
+        fab.title = 'Show IVAC panel';
         fab.setAttribute('aria-controls', 'ivac-auto-panel');
         document.body.appendChild(fab);
 
         fab.onclick = (e) => {
             e.stopPropagation();
-            setPanelOpen(panel.style.display === 'none');
+            setPanelOpen(true);
         };
 
         document.getElementById('ivac-header-toggle').onclick = () => {
@@ -1356,6 +1368,8 @@
             const arrow = document.getElementById('ivac-toggle-arrow');
             body.classList.toggle('collapsed');
             arrow.textContent = body.classList.contains('collapsed') ? '▶' : '▼';
+            // A collapsed header may have been dragged down; full height has to start at the top.
+            if (!body.classList.contains('collapsed')) panel.style.top = '0px';
         };
 
         document.getElementById('ivac-close-panel').onclick = (e) => {
@@ -1574,7 +1588,8 @@
         document.addEventListener('mousemove', (e) => {
             if (!isDragging) return;
             panel.style.left = (origX + e.clientX - startX) + 'px';
-            panel.style.top = (origY + e.clientY - startY) + 'px';
+            // At full height there is nowhere to go vertically; only the collapsed header moves up and down.
+            if (panel.offsetHeight < window.innerHeight) panel.style.top = (origY + e.clientY - startY) + 'px';
             panel.style.right = 'auto';
         });
         document.addEventListener('mouseup', () => { isDragging = false; });
