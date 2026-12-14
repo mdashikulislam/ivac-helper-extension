@@ -56,12 +56,24 @@ then click **✏️ Put panel Phone & Email into PDF**.
 
 - **Saved into the same file.** The first time for each file, Chrome asks whether
   the IVAC site may edit it; choose **Edit file** / **Save changes**. The PDF in the folder
-  is then corrected in place. **↩ Undo** puts it back the way it was when it was loaded
-  (until another PDF is loaded or the page is reloaded).
-- **A copy is downloaded instead** when the file can't be written: you said no in
-  Chrome's prompt, the file came from somewhere without a folder (e.g. a browser
-  download bar), or the file was changed by something else after it was loaded, in
-  which case that newer version is never overwritten. The log says which happened.
+  is corrected in place. Nothing is downloaded.
+- **Renamed with the primary mark.** After saving, the file gets the mark from
+  **Settings → Primary file mark** (default `--pp`), at the end (`Rahim.pdf` →
+  `Rahim--pp.pdf`) or the start (`--ppRahim.pdf`). A name that already has the mark is
+  left as it is. The panel then shows the new name.
+- **Folder access (once per folder).** Chrome lets a page rename a file only inside a
+  folder you have allowed, not with access to the file alone. The first time you edit a
+  PDF from a new folder, Chrome's folder picker opens in that PDF's folder: press
+  **Select** (or pick a folder above it, e.g. the one holding all your customer folders),
+  then **Allow**. The panel remembers it, so PDFs anywhere inside it are renamed without
+  asking again. Cancel the picker and the PDF is saved but not renamed.
+- A rename never replaces another file: if a file with the new name is already in the
+  folder, the PDF keeps its name and the log says why.
+- **↩ Undo** puts back the original contents and the original name (until another PDF
+  is loaded or the page is reloaded).
+- **Nothing is saved** when Chrome's prompt is refused, when the PDF did not come from a
+  folder (e.g. a browser download bar), or when the file was changed by something else
+  after it was loaded. The log says which.
 - **Phone No** gets `01XXXXXXXXX`, **Mobile / Cell No** gets `8801XXXXXXXXX`, and
   **Email address** gets the email in capitals, like the rest of the form.
 - The text itself is rewritten in the same position, font and size; nothing is drawn over

@@ -4,6 +4,6 @@
   "description": "Dev scripts only; the extension itself is loaded unpacked and needs no build.",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=pdf-edit.js tests/*.test.js"
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=pdf-edit.js --test-coverage-include=pdf-save.js tests/*.test.js"
   }
 }

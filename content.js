@@ -936,86 +936,134 @@
     // ---- Phone / email edit: one click puts the panel's phone and email into the loaded PDF ----
     // The edit itself lives in pdf-edit.js (ported from old-bgd-finder). A PDF dropped
     // from a folder (or picked with the file picker) is saved straight back into that
-    // file once Chrome's prompt allows it (pdf-save.js); Undo puts the original back.
-    // Without a file handle, or if saving fails, a corrected copy is downloaded instead.
+    // file once Chrome's prompt allows it, then renamed with the primary mark from
+    // Settings (pdf-save.js); Undo puts the original contents and name back.
+    // Nothing is ever downloaded: if the file cannot be written, nothing is saved and the
+    // log says why.
 
     // The PDF last dropped or chosen, or null:
-    //   name, bytes (its current contents), original (as first loaded, for Undo),
+    //   name (now) and originalName (as loaded, for Undo),
+    //   bytes (its current contents) and original (as loaded, for Undo),
     //   handle (a FileSystemFileHandle when it can be saved in place, else null),
     //   lastModified (of the file on disk, to spot a change made elsewhere).
     let loadedPdf = null;
     let pdfEditInFlight = false;
-    const DOWNLOAD_URL_TTL_MS = 60000; // long enough for the download to start before the URL is revoked
+    // Settings > Primary file mark; filled in by buildPanel from saved settings.
+    let primarySetting = { mark: '--pp', position: 'end' };
+
+    const pdfChangedSinceLoad = (pdf) => pdf.bytes !== pdf.original || pdf.name !== pdf.originalName;
+
+    // Folders the user allowed; Chrome renames files only inside one of them.
+    // Saved, so each folder is asked for once (see folderForRename).
+    let renameFolders = [];
 
     function setPdfEditReady() {
         const edit = document.getElementById('ivac-pdf-edit');
         const undo = document.getElementById('ivac-pdf-undo');
         if (edit) edit.disabled = !loadedPdf || pdfEditInFlight;
         if (undo) {
-            const canUndo = Boolean(loadedPdf?.handle) && loadedPdf.bytes !== loadedPdf.original;
+            const canUndo = Boolean(loadedPdf?.handle) && pdfChangedSinceLoad(loadedPdf);
             undo.style.display = canUndo ? '' : 'none';
             undo.disabled = pdfEditInFlight;
         }
     }
 
+    function setPdfStatus(text) {
+        const el = document.getElementById('ivac-pdf-status');
+        if (el) el.textContent = text;
+    }
+
+    // The name the file gets after an edit, or null when it already has the mark.
+    function markedName(name) {
+        const { mark, position } = primarySetting;
+        return IvacPdfSave.hasPrimaryMark(name, mark) ? null : IvacPdfSave.primaryName(name, mark, position);
+    }
+
     // Asks Chrome for permission to write to the file. Called first thing on a
     // click, while the click still counts as the user's gesture.
     async function mayWriteInPlace(source) {
-        if (!source.handle) return false;
+        if (!source.handle) {
+            log(`❌ ${source.name} can't be saved: drop it from its folder, or click the box and pick it`, false);
+            return false;
+        }
         try {
             if (await IvacPdfSave.canWrite(source.handle)) return true;
-            log(`⚠️ Saving into ${source.name} was not allowed — a copy will be downloaded`, false);
+            log(`❌ Nothing saved: Chrome was not allowed to edit ${source.name}`, false);
         } catch (e) {
-            log(`⚠️ Cannot save into ${source.name} (${e.message}) — a copy will be downloaded`, false);
+            log(`❌ Nothing saved: cannot edit ${source.name} (${e.message})`, false);
         }
         return false;
     }
 
-    // Saves `bytes` for `source`: into its own file when allowed, otherwise (or if that
-    // fails) as a download. Returns the updated record.
-    async function savePdf(source, bytes, inPlace) {
-        if (inPlace) {
-            try {
-                const lastModified = await IvacPdfSave.writeBack(source.handle, bytes, source.lastModified);
-                log(`✅ 💾 Saved into ${source.name} — Undo puts the original back`);
-                return { ...source, bytes, lastModified };
-            } catch (e) {
-                log(`⚠️ Could not save into ${source.name}: ${e.message}`, false);
+    // The folder directly holding `source`'s file, or null (with the reason logged).
+    // Looks in the folders allowed before; if none holds the file, opens Chrome's
+    // folder picker in the file's own folder and remembers the choice. The picker
+    // and Chrome's prompt need a fresh click, so call this first thing in a click.
+    async function folderForRename(source) {
+        const why = `${source.name} not renamed`;
+        try {
+            for (const folder of renameFolders) {
+                const parent = await IvacPdfSave.parentFolder(folder, source.handle).catch(() => null);
+                if (!parent) continue;
+                if (await IvacPdfSave.canWrite(folder)) return parent;
+                log(`⚠️ ${why}: Chrome was not allowed to edit the folder ${folder.name}`, false);
+                return null;
             }
+            log(`📁 To rename ${source.name}, Chrome needs its folder: press Select (or pick a folder above it), then Allow`);
+            const picked = await IvacPdfSave.pickFolder(source.handle);
+            const parent = await IvacPdfSave.parentFolder(picked, source.handle);
+            if (!parent) {
+                log(`⚠️ ${why}: the folder ${picked.name} does not hold it`, false);
+                return null;
+            }
+            renameFolders = [...renameFolders, picked];
+            saveData('renameFolders', renameFolders);
+            log(`📁 PDFs inside ${picked.name} will be renamed from now on`);
+            return parent;
+        } catch (e) {
+            log(e?.name === 'AbortError' ? `⚠️ ${why}: no folder chosen` : `⚠️ ${why}: ${e?.message}`, false);
+            return null;
         }
-        downloadPdf(bytes, source.name);
-        log(`✅ ⬇️ Corrected copy downloaded (the file in the folder is unchanged): ${source.name}`);
-        // The file on disk no longer matches `bytes`, so stop writing to it.
-        return { ...source, bytes, handle: null };
+    }
+
+    // Renames `record`'s file within `parent`; on failure keeps the old name and says so.
+    async function renameIn(record, parent, newName) {
+        try {
+            const { handle, lastModified } = await IvacPdfSave.rename(record.handle, parent, newName);
+            log(`🏷 Renamed ${record.name} → ${newName}`);
+            return { ...record, handle, name: newName, lastModified, parent };
+        } catch (e) {
+            log(`⚠️ ${record.name} not renamed: ${e?.message}`, false);
+            return record;
+        }
     }
 
     async function undoPdfEdit() {
         const source = loadedPdf;
-        if (pdfEditInFlight || !source?.handle || source.bytes === source.original) return;
+        if (pdfEditInFlight || !source?.handle || !pdfChangedSinceLoad(source)) return;
         pdfEditInFlight = true;
         setPdfEditReady();
+        let record = source;
         try {
             if (!(await IvacPdfSave.canWrite(source.handle))) throw new Error('Chrome did not allow writing to the file');
-            const lastModified = await IvacPdfSave.writeBack(source.handle, source.original, source.lastModified);
-            if (loadedPdf === source) loadedPdf = { ...source, bytes: source.original, lastModified };
-            log(`↩️ ${source.name} restored to how it was when loaded`);
+            if (record.name !== record.originalName) {
+                if (!(await IvacPdfSave.canWrite(record.parent))) throw new Error('Chrome did not allow editing the folder');
+                const { handle, lastModified } = await IvacPdfSave.rename(record.handle, record.parent, record.originalName);
+                record = { ...record, handle, name: record.originalName, lastModified };
+            }
+            if (record.bytes !== record.original) {
+                const lastModified = await IvacPdfSave.writeBack(record.handle, record.original, record.lastModified);
+                record = { ...record, bytes: record.original, lastModified };
+            }
+            log(`↩️ ${record.name} restored to how it was when loaded`);
+            setPdfStatus(`${record.name} — restored · edits save into this file`);
         } catch (e) {
-            log(`❌ Undo failed: ${e.message}`, false);
+            log(`❌ Undo did not finish (${e?.name}): ${e?.message}`, false);
         } finally {
+            if (loadedPdf === source) loadedPdf = record;
             pdfEditInFlight = false;
             setPdfEditReady();
         }
-    }
-
-    function downloadPdf(bytes, name) {
-        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_TTL_MS);
     }
 
     // The form prints the number twice: "Phone No" as 01XXXXXXXXX and
@@ -1030,7 +1078,7 @@
 
     async function replacePdfContacts() {
         if (pdfEditInFlight || !loadedPdf) return;
-        if (typeof IvacPdfEdit === 'undefined') {
+        if (typeof IvacPdfEdit === 'undefined' || typeof IvacPdfSave === 'undefined') {
             log('❌ PDF editor missing from extension — reload the extension', false);
             return;
         }
@@ -1048,23 +1096,43 @@
         pdfEditInFlight = true;
         setPdfEditReady();
         btn.textContent = '⏳ Editing PDF...';
+        let record = source;
         try {
-            const inPlace = await mayWriteInPlace(source);
+            if (!source.handle) {
+                await mayWriteInPlace(source); // says why it cannot be saved
+                return;
+            }
+            // 1. The folder for the rename first: its picker and prompt need a fresh click.
+            const newName = markedName(source.name);
+            if (!newName) log(`⏭ ${source.name} already has the mark ${primarySetting.mark}`);
+            const parent = newName ? await folderForRename(source) : null;
+
+            // 2. Work out the edit in memory. Nothing on disk is touched yet, so a bad
+            //    value or an unreadable form stops here with the file unchanged.
             log(`✏️ Writing phone ${values.phone} and email ${values.email} into ${source.name}...`);
             const { bytes, changes } = await IvacPdfEdit.replaceContactDetails(source.bytes, values);
             for (const c of changes) {
                 log(c.changed ? `✏️ ${c.name}: ${c.before || '(blank)'} → ${c.after}` : `⏭ ${c.name} already ${c.after}`);
             }
-            if (!changes.some(c => c.changed)) {
-                log('ℹ️ This PDF already has the panel phone and email — nothing saved');
+            const contentChanged = changes.some(c => c.changed);
+            if (!contentChanged && !parent) {
+                if (!newName) log('ℹ️ Nothing to change: phone, email and file name are already right');
                 return;
             }
-            const saved = await savePdf(source, bytes, inPlace);
-            // Further clicks work from the corrected PDF, unless another PDF was loaded meanwhile.
-            if (loadedPdf === source) loadedPdf = saved;
+            if (!(await mayWriteInPlace(source))) return;
+
+            // 3. Save the corrected contents into the file, then rename it.
+            if (contentChanged) {
+                const lastModified = await IvacPdfSave.writeBack(record.handle, bytes, record.lastModified);
+                record = { ...record, bytes, lastModified };
+            }
+            if (parent) record = await renameIn(record, parent, newName);
+            log(`✅ 💾 Saved as ${record.name} — Undo puts it back as it was`);
+            setPdfStatus(`${record.name} — phone & email updated · edits save into this file`);
         } catch (e) {
             log(`❌ PDF not changed: ${e.message}`, false);
         } finally {
+            if (loadedPdf === source) loadedPdf = record;
             pdfEditInFlight = false;
             btn.textContent = label;
             setPdfEditReady();
@@ -1233,7 +1301,7 @@
 
             #ivac-auto-panel {
                 position: fixed; top: 10px; left: 10px; z-index: 99999;
-                width: 450px; height: calc(100vh - 20px); display: flex; flex-direction: column;
+                width: 400px; height: calc(100vh - 20px); display: flex; flex-direction: column;
                 border-radius: 14px; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
                 background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
                 color: #fff;
@@ -1306,6 +1374,8 @@
                 font-size: 13px; outline: none; transition: border 0.2s;
             }
             .ivac-input:focus { border-color: #e94560; }
+            select.ivac-input { cursor: pointer; }
+            select.ivac-input option { background: #16213e; color: #fff; }
             .ivac-input::placeholder { color: rgba(255,255,255,0.35); }
             .ivac-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
             .ivac-btn {
@@ -1409,7 +1479,7 @@
                 <div class="ivac-row" style="margin-bottom:8px;">
                     <button class="ivac-btn ivac-btn-red" id="ivac-pdf-edit" disabled
                         style="flex:1;padding:6px 10px;"
-                        title="Writes the panel Phone (Phone No and Mobile/Cell No) and Email into the loaded PDF file. A PDF dropped from a folder is saved in place; otherwise a corrected copy is downloaded.">✏️ Put panel Phone &amp; Email into PDF</button>
+                        title="Writes the panel Phone (Phone No and Mobile/Cell No) and Email into the loaded PDF file. A PDF dropped from a folder is saved in place and renamed with the primary mark (Settings).">✏️ Put panel Phone &amp; Email into PDF</button>
                     <button class="ivac-btn ivac-btn-blue" id="ivac-pdf-undo" style="display:none;padding:6px 10px;"
                         title="Puts the PDF file back the way it was when it was loaded">↩ Undo</button>
                 </div>
@@ -1489,6 +1559,19 @@
                             placeholder="sms.net.bd API key" style="flex:1;min-width:0;" autocomplete="off">
                         <button class="ivac-btn ivac-btn-blue ivac-btn-sm" id="ivac-sms-balance-btn" title="Check balance">💰</button>
                     </div>
+                </div>
+                <div class="ivac-section">
+                    <div class="ivac-lbl">⭐ Primary file mark</div>
+                    <div class="ivac-row">
+                        <input type="text" class="ivac-input" id="ivac-primary-mark" maxlength="20"
+                            placeholder="--pp" autocomplete="off" style="flex:1;min-width:0;"
+                            title="Added to the PDF's file name when phone and email are put into it">
+                        <select class="ivac-input" id="ivac-primary-pos" style="width:110px;" title="Where the mark goes in the file name">
+                            <option value="end">At end</option>
+                            <option value="start">At start</option>
+                        </select>
+                    </div>
+                    <div id="ivac-primary-example" style="font-size:10px;color:rgba(255,255,255,0.5);"></div>
                 </div>
             </div>
         </div>
@@ -1663,7 +1746,10 @@
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 const lines = await extractPdfLines(bytes);
                 if (seq !== pdfLoadSeq) return;
-                loadedPdf = { name: file.name, bytes, original: bytes, handle, lastModified: file.lastModified };
+                loadedPdf = {
+                    name: file.name, originalName: file.name,
+                    bytes, original: bytes, handle, lastModified: file.lastModified,
+                };
                 setPdfEditReady();
                 const data = extractVisaFields(lines);
                 let found = 0;
@@ -1677,7 +1763,7 @@
                     found++;
                     log(`✅ ${field.label}: ${value}`);
                 }
-                const saveMode = handle ? 'edits save into this file' : 'edits download a copy';
+                const saveMode = handle ? 'edits save into this file' : 'drop it from its folder to edit it';
                 pdfStatus.textContent = `${file.name} — ${found}/${PDF_FIELDS.length} fields extracted · ${saveMode}`;
             } catch (e) {
                 if (seq !== pdfLoadSeq) return;
@@ -1755,7 +1841,57 @@
             });
         }
 
+        await setupPrimaryMarkSetting();
+        await loadRenameFolders();
+
         setPanelOpen(await loadData('panelOpen') === '1');
+    }
+
+    // Settings > Primary file mark: the text added to a corrected PDF's file name and
+    // whether it goes at the end (before ".pdf") or the start. An empty or unusable
+    // mark is refused and the previous one kept.
+    async function setupPrimaryMarkSetting() {
+        const markInput = document.getElementById('ivac-primary-mark');
+        const posSelect = document.getElementById('ivac-primary-pos');
+        const example = document.getElementById('ivac-primary-example');
+        const savedPos = await loadData('primaryMarkPosition');
+        primarySetting = {
+            mark: (await loadData('primaryMark')) || IvacPdfSave.DEFAULT_PRIMARY_MARK,
+            position: IvacPdfSave.MARK_POSITIONS.includes(savedPos) ? savedPos : 'end',
+        };
+        const showExample = () => {
+            const renamed = IvacPdfSave.primaryName('Rahim.pdf', primarySetting.mark, primarySetting.position);
+            example.textContent = `Example: Rahim.pdf → ${renamed}`;
+        };
+        markInput.value = primarySetting.mark;
+        posSelect.value = primarySetting.position;
+        showExample();
+
+        markInput.addEventListener('change', () => {
+            const mark = markInput.value;
+            const problem = IvacPdfSave.primaryMarkProblem(mark);
+            if (problem) {
+                log(`❌ Primary file mark not saved: ${problem}`, false);
+                markInput.value = primarySetting.mark;
+                return;
+            }
+            primarySetting = { ...primarySetting, mark };
+            saveData('primaryMark', mark);
+            showExample();
+            log(`⭐ Primary file mark: ${mark}`);
+        });
+        posSelect.addEventListener('change', () => {
+            primarySetting = { ...primarySetting, position: posSelect.value };
+            saveData('primaryMarkPosition', posSelect.value);
+            showExample();
+            log(`⭐ Primary file mark goes at the ${posSelect.value}`);
+        });
+    }
+
+    async function loadRenameFolders() {
+        const saved = await loadData('renameFolders');
+        const earlier = await loadData('renameFolder'); // the one folder an earlier version kept
+        renameFolders = [...(Array.isArray(saved) ? saved : []), earlier].filter(f => f?.kind === 'directory');
     }
 
     const PANEL_POS_KEY = 'panelPos';
