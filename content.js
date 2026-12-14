@@ -1093,8 +1093,9 @@
             #ivac-fab:active { transform: scale(0.95); }
 
             #ivac-auto-panel {
-                position: fixed; top: 0; left: 0; z-index: 99999;
-                width: 330px; height: 100vh; display: flex; flex-direction: column; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+                position: fixed; top: 10px; left: 10px; z-index: 99999;
+                width: 450px; height: calc(100vh - 20px); display: flex; flex-direction: column;
+                border-radius: 14px; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
                 background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
                 color: #fff;
                 box-shadow: 0 8px 32px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.08);
@@ -1349,6 +1350,7 @@
 
         document.body.appendChild(panel);
         makeDraggable(panel, panel.querySelector('.ivac-header'));
+        await restorePanelPosition(panel);
 
         const fab = document.createElement('button');
         fab.id = 'ivac-fab';
@@ -1369,7 +1371,7 @@
             body.classList.toggle('collapsed');
             arrow.textContent = body.classList.contains('collapsed') ? '▶' : '▼';
             // A collapsed header may have been dragged down; full height has to start at the top.
-            if (!body.classList.contains('collapsed')) panel.style.top = '0px';
+            if (!body.classList.contains('collapsed')) panel.style.top = '';
         };
 
         document.getElementById('ivac-close-panel').onclick = (e) => {
@@ -1575,11 +1577,34 @@
         setPanelOpen(await loadData('panelOpen') === '1');
     }
 
+    const PANEL_POS_KEY = 'panelPos';
+    const DRAG_THRESHOLD = 4; // px of movement before a press on the header counts as a drag
+    const PANEL_MIN_VISIBLE = 80; // px of the panel that must stay on screen so it can be grabbed again
+
+    function clampPanelLeft(left) {
+        return Math.min(Math.max(0, left), Math.max(0, window.innerWidth - PANEL_MIN_VISIBLE));
+    }
+
+    // Puts the panel back where it was last dragged to. Only the horizontal position is
+    // remembered: an expanded panel always spans the screen height.
+    async function restorePanelPosition(panel) {
+        let saved = null;
+        try {
+            saved = JSON.parse(await loadData(PANEL_POS_KEY) || 'null');
+        } catch (e) {
+            log(`⚠️ Saved panel position unreadable, using default: ${e.message}`, false);
+        }
+        if (!saved || !Number.isFinite(saved.left)) return;
+        panel.style.left = clampPanelLeft(saved.left) + 'px';
+        panel.style.right = 'auto';
+    }
+
     function makeDraggable(panel, handle) {
-        let isDragging = false, startX, startY, origX, origY;
+        let isDragging = false, moved = false, startX, startY, origX, origY;
         handle.addEventListener('mousedown', (e) => {
             if (e.target.tagName === 'BUTTON') return;
             isDragging = true;
+            moved = false;
             startX = e.clientX; startY = e.clientY;
             const rect = panel.getBoundingClientRect();
             origX = rect.left; origY = rect.top;
@@ -1587,12 +1612,25 @@
         });
         document.addEventListener('mousemove', (e) => {
             if (!isDragging) return;
-            panel.style.left = (origX + e.clientX - startX) + 'px';
+            if (Math.hypot(e.clientX - startX, e.clientY - startY) > DRAG_THRESHOLD) moved = true;
+            if (!moved) return;
+            panel.style.left = clampPanelLeft(origX + e.clientX - startX) + 'px';
             // At full height there is nowhere to go vertically; only the collapsed header moves up and down.
-            if (panel.offsetHeight < window.innerHeight) panel.style.top = (origY + e.clientY - startY) + 'px';
+            if (panel.querySelector('.ivac-body.collapsed')) panel.style.top = (origY + e.clientY - startY) + 'px';
             panel.style.right = 'auto';
         });
-        document.addEventListener('mouseup', () => { isDragging = false; });
+        document.addEventListener('mouseup', () => {
+            if (isDragging && moved) {
+                saveData(PANEL_POS_KEY, JSON.stringify({ left: panel.getBoundingClientRect().left }));
+            }
+            isDragging = false;
+        });
+        // The header is also the collapse toggle; a drag that ends on it must not count as a click.
+        handle.addEventListener('click', (e) => {
+            if (!moved) return;
+            moved = false;
+            e.stopImmediatePropagation();
+        }, true);
     }
 
     // ------------------------------------------------------------------
