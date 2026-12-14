@@ -903,10 +903,11 @@
         }).filter(Boolean);
     }
 
-    async function extractPdfLines(file) {
+    async function extractPdfLines(bytes) {
         const pdfjsLib = await loadPdfJs();
-        const data = await file.arrayBuffer();
-        const doc = await pdfjsLib.getDocument({ data }).promise;
+        // pdf.js may take ownership of the buffer it is given, so hand it a copy
+        // and keep the original for the phone/email edit.
+        const doc = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
         const lines = [];
         for (let p = 1; p <= doc.numPages; p++) {
             const page = await doc.getPage(p);
@@ -930,6 +931,144 @@
             }
         }
         return result;
+    }
+
+    // ---- Phone / email edit: one click puts the panel's phone and email into the loaded PDF ----
+    // The edit itself lives in pdf-edit.js (ported from old-bgd-finder). A PDF dropped
+    // from a folder (or picked with the file picker) is saved straight back into that
+    // file once Chrome's prompt allows it (pdf-save.js); Undo puts the original back.
+    // Without a file handle, or if saving fails, a corrected copy is downloaded instead.
+
+    // The PDF last dropped or chosen, or null:
+    //   name, bytes (its current contents), original (as first loaded, for Undo),
+    //   handle (a FileSystemFileHandle when it can be saved in place, else null),
+    //   lastModified (of the file on disk, to spot a change made elsewhere).
+    let loadedPdf = null;
+    let pdfEditInFlight = false;
+    const DOWNLOAD_URL_TTL_MS = 60000; // long enough for the download to start before the URL is revoked
+
+    function setPdfEditReady() {
+        const edit = document.getElementById('ivac-pdf-edit');
+        const undo = document.getElementById('ivac-pdf-undo');
+        if (edit) edit.disabled = !loadedPdf || pdfEditInFlight;
+        if (undo) {
+            const canUndo = Boolean(loadedPdf?.handle) && loadedPdf.bytes !== loadedPdf.original;
+            undo.style.display = canUndo ? '' : 'none';
+            undo.disabled = pdfEditInFlight;
+        }
+    }
+
+    // Asks Chrome for permission to write to the file. Called first thing on a
+    // click, while the click still counts as the user's gesture.
+    async function mayWriteInPlace(source) {
+        if (!source.handle) return false;
+        try {
+            if (await IvacPdfSave.canWrite(source.handle)) return true;
+            log(`⚠️ Saving into ${source.name} was not allowed — a copy will be downloaded`, false);
+        } catch (e) {
+            log(`⚠️ Cannot save into ${source.name} (${e.message}) — a copy will be downloaded`, false);
+        }
+        return false;
+    }
+
+    // Saves `bytes` for `source`: into its own file when allowed, otherwise (or if that
+    // fails) as a download. Returns the updated record.
+    async function savePdf(source, bytes, inPlace) {
+        if (inPlace) {
+            try {
+                const lastModified = await IvacPdfSave.writeBack(source.handle, bytes, source.lastModified);
+                log(`✅ 💾 Saved into ${source.name} — Undo puts the original back`);
+                return { ...source, bytes, lastModified };
+            } catch (e) {
+                log(`⚠️ Could not save into ${source.name}: ${e.message}`, false);
+            }
+        }
+        downloadPdf(bytes, source.name);
+        log(`✅ ⬇️ Corrected copy downloaded (the file in the folder is unchanged): ${source.name}`);
+        // The file on disk no longer matches `bytes`, so stop writing to it.
+        return { ...source, bytes, handle: null };
+    }
+
+    async function undoPdfEdit() {
+        const source = loadedPdf;
+        if (pdfEditInFlight || !source?.handle || source.bytes === source.original) return;
+        pdfEditInFlight = true;
+        setPdfEditReady();
+        try {
+            if (!(await IvacPdfSave.canWrite(source.handle))) throw new Error('Chrome did not allow writing to the file');
+            const lastModified = await IvacPdfSave.writeBack(source.handle, source.original, source.lastModified);
+            if (loadedPdf === source) loadedPdf = { ...source, bytes: source.original, lastModified };
+            log(`↩️ ${source.name} restored to how it was when loaded`);
+        } catch (e) {
+            log(`❌ Undo failed: ${e.message}`, false);
+        } finally {
+            pdfEditInFlight = false;
+            setPdfEditReady();
+        }
+    }
+
+    function downloadPdf(bytes, name) {
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_TTL_MS);
+    }
+
+    // The form prints the number twice: "Phone No" as 01XXXXXXXXX and
+    // "Mobile / Cell No" with the country code, 8801XXXXXXXXX. Both get the panel number.
+    function panelContactValues() {
+        const international = normalizeBdPhone(panelPhone());
+        if (!international) throw new Error('Panel Phone must be a Bangladeshi mobile number (01XXXXXXXXX).');
+        const email = panelEmail();
+        if (!email) throw new Error('Panel Email is empty.');
+        return { phone: `0${international.slice(3)}`, mobile: international, email };
+    }
+
+    async function replacePdfContacts() {
+        if (pdfEditInFlight || !loadedPdf) return;
+        if (typeof IvacPdfEdit === 'undefined') {
+            log('❌ PDF editor missing from extension — reload the extension', false);
+            return;
+        }
+        let values;
+        try {
+            values = panelContactValues();
+        } catch (e) {
+            log(`❌ ${e.message}`, false);
+            return;
+        }
+
+        const source = loadedPdf;
+        const btn = document.getElementById('ivac-pdf-edit');
+        const label = btn.textContent;
+        pdfEditInFlight = true;
+        setPdfEditReady();
+        btn.textContent = '⏳ Editing PDF...';
+        try {
+            const inPlace = await mayWriteInPlace(source);
+            log(`✏️ Writing phone ${values.phone} and email ${values.email} into ${source.name}...`);
+            const { bytes, changes } = await IvacPdfEdit.replaceContactDetails(source.bytes, values);
+            for (const c of changes) {
+                log(c.changed ? `✏️ ${c.name}: ${c.before || '(blank)'} → ${c.after}` : `⏭ ${c.name} already ${c.after}`);
+            }
+            if (!changes.some(c => c.changed)) {
+                log('ℹ️ This PDF already has the panel phone and email — nothing saved');
+                return;
+            }
+            const saved = await savePdf(source, bytes, inPlace);
+            // Further clicks work from the corrected PDF, unless another PDF was loaded meanwhile.
+            if (loadedPdf === source) loadedPdf = saved;
+        } catch (e) {
+            log(`❌ PDF not changed: ${e.message}`, false);
+        } finally {
+            pdfEditInFlight = false;
+            btn.textContent = label;
+            setPdfEditReady();
+        }
     }
 
     function setPanelOpen(open) {
@@ -1266,7 +1405,14 @@
                     <div class="ivac-drop-title">Drop PDF here, or click to choose</div>
                     <div class="ivac-drop-sub">PDF only · one file at a time</div>
                 </div>
-                <div id="ivac-pdf-status" style="font-size:10px;color:rgba(255,255,255,0.5);margin:4px 0 8px;">No PDF selected</div>
+                <div id="ivac-pdf-status" style="font-size:10px;color:rgba(255,255,255,0.5);margin:4px 0 6px;">No PDF selected</div>
+                <div class="ivac-row" style="margin-bottom:8px;">
+                    <button class="ivac-btn ivac-btn-red" id="ivac-pdf-edit" disabled
+                        style="flex:1;padding:6px 10px;"
+                        title="Writes the panel Phone (Phone No and Mobile/Cell No) and Email into the loaded PDF file. A PDF dropped from a folder is saved in place; otherwise a corrected copy is downloaded.">✏️ Put panel Phone &amp; Email into PDF</button>
+                    <button class="ivac-btn ivac-btn-blue" id="ivac-pdf-undo" style="display:none;padding:6px 10px;"
+                        title="Puts the PDF file back the way it was when it was loaded">↩ Undo</button>
+                </div>
                 <div class="ivac-row">
                     <div style="flex:1;">
                         <div class="ivac-lbl">Given Name</div>
@@ -1490,13 +1636,21 @@
         const pdfStatus = document.getElementById('ivac-pdf-status');
         const dropZone = document.getElementById('ivac-pdf-drop');
 
-        async function handlePdfFile(file) {
+        let pdfLoadSeq = 0;
+        // `handle` is the file's FileSystemFileHandle when it came from a folder
+        // (drop or picker), so edits can be saved back into it; null otherwise.
+        async function handlePdfFile(file, handle = null) {
             if (!file) return;
             if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
                 log('❌ Only PDF files are accepted', false);
                 pdfStatus.textContent = 'Not a PDF file';
                 return;
             }
+            // Two PDFs dropped in quick succession must not let the first one's
+            // results land after the second's: only the latest load may finish.
+            const seq = ++pdfLoadSeq;
+            loadedPdf = null;
+            setPdfEditReady();
 
             // Start from empty so a field this PDF lacks can't keep the previous PDF's value.
             for (const field of PDF_FIELDS) {
@@ -1506,7 +1660,12 @@
             pdfStatus.textContent = `Reading ${file.name}...`;
             log(`📄 Reading ${file.name}...`);
             try {
-                const data = extractVisaFields(await extractPdfLines(file));
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const lines = await extractPdfLines(bytes);
+                if (seq !== pdfLoadSeq) return;
+                loadedPdf = { name: file.name, bytes, original: bytes, handle, lastModified: file.lastModified };
+                setPdfEditReady();
+                const data = extractVisaFields(lines);
                 let found = 0;
                 for (const field of PDF_FIELDS) {
                     const value = data[field.key];
@@ -1518,18 +1677,37 @@
                     found++;
                     log(`✅ ${field.label}: ${value}`);
                 }
-                pdfStatus.textContent = `${file.name} — ${found}/${PDF_FIELDS.length} fields extracted`;
+                const saveMode = handle ? 'edits save into this file' : 'edits download a copy';
+                pdfStatus.textContent = `${file.name} — ${found}/${PDF_FIELDS.length} fields extracted · ${saveMode}`;
             } catch (e) {
+                if (seq !== pdfLoadSeq) return;
                 log(`❌ PDF extraction failed: ${e.message}`, false);
                 pdfStatus.textContent = 'Extraction failed';
             }
         }
 
-        dropZone.addEventListener('click', () => pdfInput.click());
+        document.getElementById('ivac-pdf-edit').onclick = () => replacePdfContacts();
+        document.getElementById('ivac-pdf-undo').onclick = () => undoPdfEdit();
+
+        // Chrome's own picker returns a handle the edit can be saved into; the
+        // hidden <input type=file> is only the fallback where it does not exist.
+        async function choosePdf() {
+            if (!IvacPdfSave.canPick()) return pdfInput.click();
+            try {
+                const { file, handle } = await IvacPdfSave.pickPdf();
+                await handlePdfFile(file, handle);
+            } catch (e) {
+                if (e?.name === 'AbortError') return; // picker closed without a choice
+                log(`⚠️ File picker failed (${e.message}) — using the basic one`, false);
+                pdfInput.click();
+            }
+        }
+
+        dropZone.addEventListener('click', () => choosePdf());
         dropZone.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                pdfInput.click();
+                choosePdf();
             }
         });
         ['dragenter', 'dragover'].forEach(type => dropZone.addEventListener(type, (e) => {
@@ -1546,7 +1724,10 @@
             e.preventDefault();
             e.stopPropagation();
             dropZone.classList.remove('dragging');
-            await handlePdfFile(e.dataTransfer?.files?.[0]);
+            // Ask for the handle before the first await: the drag data is gone after that.
+            const handlePromise = IvacPdfSave.handleFromDrop(e);
+            const file = e.dataTransfer?.files?.[0];
+            await handlePdfFile(file, await handlePromise);
         });
 
         pdfInput.addEventListener('change', async () => {

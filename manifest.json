@@ -18,6 +18,9 @@
         "vendor/socket.io.min.js",
         "vendor/pdf.min.js",
         "vendor/pdf.worker.min.js",
+        "vendor/pdf-lib.min.js",
+        "pdf-edit.js",
+        "pdf-save.js",
         "content.js"
       ],
       "run_at": "document_end",
